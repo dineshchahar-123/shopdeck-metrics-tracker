@@ -27,6 +27,10 @@ jobs:
       METABASE_PASSWORD: ${{ secrets.METABASE_PASSWORD }}
 
       METABASE_API_KEY: ${{ secrets.METABASE_API_KEY }}
+      # Run-scoped Metabase result cache (pipelines/_site/sitecustomize.py): each card runs at most
+      # once per run. Lives in the runner's temp space only -- never actions/cache (public repo).
+      PYTHONPATH: ${{ github.workspace }}/pipelines/_site
+      MB_CACHE_DIR: /tmp/mbcache-${{ github.run_id }}-${{ github.run_attempt }}
       REPO_DIR: ${{ github.workspace }}
       GOOGLE_SA_KEY: ${{ secrets.GOOGLE_SA_KEY }}
     steps:

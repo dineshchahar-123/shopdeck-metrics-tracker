@@ -79,12 +79,25 @@ def _sess_hdr():
     return _SESS["h"]
 
 
+# A QUOTA refusal is not retried on the session (owner, 2026-12-14). The session is a person's own
+# Metabase login, and the quota is metered per login: the retry does not get a "free cached
+# result" (Metabase caches only queries that ran >= 60 s, and that cache is shared, so the api key
+# would have got it too) -- it re-runs the query on that person's quota, which is how the shared
+# pipelines kept exhausting it. Other 4xx still fall back as before.
+def _is_quota(ex):
+    try:
+        body = ex.read().decode("utf-8", "replace")
+    except Exception:                                            # noqa: BLE001
+        body = ""
+    return "quota" in body.lower()
+
+
 def fetch(path, body=None, timeout=600):
     """POST a Metabase path with the api key, falling back to the cached session result on 4xx."""
     try:
         return req(f"{_AUTH['url']}{path}", "POST", body if body is not None else {}, _AUTH["H"])
     except urllib.error.HTTPError as ex:
-        if not (400 <= ex.code < 500):
+        if not (400 <= ex.code < 500) or _is_quota(ex):
             raise
         print(f"[gc] {path} -> HTTP {ex.code} on api-key; retrying via cached session result")
         return req(f"{_AUTH['url']}{path}", "POST", body if body is not None else {}, _sess_hdr())
@@ -184,11 +197,26 @@ def main():
         try: return datetime.date.fromisoformat(str(d)[:10])
         except (ValueError, TypeError): return None
     people_hist = {}
-    try:
-        _clog = fetch("/api/card/10992/query/json")
-    except Exception as _e2:
-        _clog = []
-        print("[gc] card 10992 changelog unavailable:", str(_e2)[:80])
+    _clog = []
+    if LIGHT:
+        # Light mode reuses the nightly's history like every other heavy card (owner, 2026-12-14).
+        # 10992 is a 22 GiB changeslogs scan; fetched here on every 2-hourly light run it cost
+        # ~154 GiB/day -- most of a key's 250 GB daily quota -- for a PAST-people list that the
+        # nightly already rebuilt that morning.
+        people_hist = {sid: list(dd["peopleHistory"]) for sid, dd in prev_detail.items()
+                       if dd.get("peopleHistory")}
+        print(f"[gc] card 10992 skipped (light mode) -> previous people history ({len(people_hist)} sellers)")
+    else:
+        try:
+            _clog = fetch("/api/card/10992/query/json")
+        except Exception as _e2:
+            # Keep the last good history, like every other card here. Blanking it is what the page
+            # showed from mid-Nov 2026: the nightly reached this card after the quota was spent and
+            # wrote 0 histories over ~9,900 good ones, run after run.
+            people_hist = {sid: list(dd["peopleHistory"]) for sid, dd in prev_detail.items()
+                           if dd.get("peopleHistory")}
+            print("[gc] card 10992 changelog unavailable:", str(_e2)[:80],
+                  f"-> previous people history ({len(people_hist)} sellers)")
     for cr in _clog:
         sid = str(cr.get("seller_id") or "").strip()
         if not sid:

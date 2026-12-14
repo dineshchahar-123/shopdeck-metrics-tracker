@@ -21,6 +21,10 @@ jobs:
       METABASE_PASSWORD: ${{ secrets.METABASE_PASSWORD }}
 
       METABASE_API_KEY: ${{ secrets.METABASE_API_KEY }}
+      # Run-scoped Metabase result cache (pipelines/_site/sitecustomize.py): each card runs at most
+      # once per run. Lives in the runner's temp space only -- never actions/cache (public repo).
+      PYTHONPATH: ${{ github.workspace }}/pipelines/_site
+      MB_CACHE_DIR: /tmp/mbcache-${{ github.run_id }}-${{ github.run_attempt }}
       REPO_DIR: ${{ github.workspace }}
       GOOGLE_SA_KEY: ${{ secrets.GOOGLE_SA_KEY }}
     steps:
@@ -53,8 +57,12 @@ jobs:
       - name: Bucket summary
         continue-on-error: true
         run: python pipelines/bucket_refresh.py
+      - name: Skip golive + GM compliance if the other workflow refreshed them in the last 8h
+        id: gmfresh
+        run: python pipelines/recently_refreshed.py 8 golive_data.json gm_compliance_data.json >> "$GITHUB_OUTPUT"
       - name: Golive overview
         continue-on-error: true
+        if: steps.gmfresh.outputs.fresh != 'true'
         run: python pipelines/golive_refresh.py
       - name: HIT 1
         continue-on-error: true
@@ -76,6 +84,7 @@ jobs:
         run: python pipelines/bev_refresh.py
       - name: GM Compliance
         continue-on-error: true
+        if: steps.gmfresh.outputs.fresh != 'true'
         run: python pipelines/gm_compliance_refresh.py
       - name: GC View (depends on golive/ts/scaling/hit1/task)
         continue-on-error: true

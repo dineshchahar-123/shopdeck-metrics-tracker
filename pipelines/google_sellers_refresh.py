@@ -199,6 +199,19 @@ def load(name, default=None):
         return default if default is not None else {}
 
 
+
+# A QUOTA refusal is not retried on the session (owner, 2026-12-14). The session is a person's own
+# Metabase login, and the quota is metered per login: the retry does not get a "free cached
+# result" (Metabase caches only queries that ran >= 60 s, and that cache is shared, so the api key
+# would have got it too) -- it re-runs the query on that person's quota, which is how the shared
+# pipelines kept exhausting it. Other 4xx still fall back as before.
+def _is_quota(ex):
+    try:
+        body = ex.read().decode("utf-8", "replace")
+    except Exception:                                            # noqa: BLE001
+        body = ""
+    return "quota" in body.lower()
+
 def main():
     url, email, pw = creds()
     key = os.environ.get("METABASE_API_KEY")
@@ -232,7 +245,7 @@ def main():
         try:
             return req(f"{url}{path}", "POST", body if body is not None else {}, H, timeout)
         except urllib.error.HTTPError as ex:
-            if not (400 <= ex.code < 500):
+            if not (400 <= ex.code < 500) or _is_quota(ex):
                 raise
             return req(f"{url}{path}", "POST", body if body is not None else {},
                        _sess_hdr(), timeout)

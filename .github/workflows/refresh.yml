@@ -122,7 +122,14 @@ jobs:
       - name: KAE compliance (cards 11244 + 10959)
         continue-on-error: true
         run: python pipelines/kae_refresh.py
+      # WEEKLY (owner, 2026-12-14): card 12207 reads ~76 GiB a run -- a third of the site's daily
+      # BigQuery quota -- and grows with the cohort window. Runs only when the committed output is
+      # over 6.5 days old, so a failed week retries the next night instead of waiting a week.
+      - name: Creative testing is weekly - skip if refreshed in the last 6.5 days
+        id: ctfresh
+        run: python pipelines/recently_refreshed.py 156 creative_test_data.json >> "$GITHUB_OUTPUT"
       - name: Golive Creative Testing project tracker (card 12207)
+        if: steps.ctfresh.outputs.fresh != 'true'
         continue-on-error: true
         run: python pipelines/creative_test_refresh.py
 
